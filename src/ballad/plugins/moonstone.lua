@@ -460,6 +460,18 @@ return {
       cacheable = false,
       parallel_safe = true,
     },
+    registry_native_package = {
+      inputs = { "asset_set" },
+      outputs = { "asset_set" },
+      cacheable = false,
+      parallel_safe = false,
+    },
+    registry_release = {
+      inputs = { "asset_set" },
+      outputs = { "asset_set" },
+      cacheable = false,
+      parallel_safe = true,
+    },
     registry_helper = {
       inputs = { "asset_set" },
       outputs = { "asset_set" },
@@ -781,6 +793,14 @@ return {
 
   registry_source_package = function(ctx, inputs, opts)
     return moonstone_registry.source_package(ctx, inputs, opts)
+  end,
+
+  registry_native_package = function(ctx, inputs, opts)
+    return moonstone_registry.native_package(ctx, inputs, opts)
+  end,
+
+  registry_release = function(ctx, inputs, opts)
+    return moonstone_registry.release(ctx, inputs, opts)
   end,
 
   registry_helper = function(ctx, inputs, opts)

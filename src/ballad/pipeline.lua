@@ -326,6 +326,21 @@ function PluginProxy.new(name, graph, host, pipeline_ctx, contract)
       helper = function(...)
         return self:registry_helper(...)
       end,
+      native_package = function(...)
+        return self:registry_native_package(...)
+      end,
+      -- release({ node_a, node_b, ... }, opts): one descriptor, every artifact.
+      release = function(parts, opts)
+        if type(parts) ~= "table" or #parts == 0 then
+          error("moonstone.registry.release expects a non-empty array of registry package nodes")
+        end
+        local release_opts = {}
+        for key, value in pairs(opts or {}) do release_opts[key] = value end
+        local rest = {}
+        for index = 2, #parts do rest[#rest + 1] = parts[index] end
+        if #rest > 0 then release_opts.depends_on = rest end
+        return self:registry_release(parts[1], release_opts)
+      end,
       runtime = function(...)
         return self:registry_runtime(...)
       end,

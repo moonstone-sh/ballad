@@ -75,4 +75,16 @@ grep -q '"layout":"exec"' dist/meteorite/file-graph.json || { echo "FAIL: file g
 OUTPUT=$(dist/meteorite/bin/meteorite)
 test "$OUTPUT" = "meteorite:ok" || { echo "FAIL: launcher output wrong: $OUTPUT"; exit 1; }
 
+# bundle_interpreter copies only the declared interpreter, even when the env
+# also projects another runtime for tools (the launcher prefers bin/lua).
+mkdir -p .moonstone/env/bin
+printf '#!/bin/sh\necho wrong-runtime\n' > .moonstone/env/bin/lua
+printf '#!/bin/sh\necho bundled-luajit\n' > .moonstone/env/bin/luajit
+chmod +x .moonstone/env/bin/lua .moonstone/env/bin/luajit
+sed -i.bak 's/include = { "generated\/\*\*" },/include = { "generated\/**" }, bundle_interpreter = true,/' partiture.lua
+"${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" play partiture.lua > "$WORK_DIR/run-bundle.log" 2>&1 || { cat "$WORK_DIR/run-bundle.log"; exit 1; }
+test -x dist/meteorite/bin/luajit || { echo "FAIL: declared interpreter not bundled"; exit 1; }
+test ! -e dist/meteorite/bin/lua || { echo "FAIL: a runtime other than the declared interpreter was bundled"; exit 1; }
+test "$(dist/meteorite/bin/meteorite)" = "bundled-luajit" || { echo "FAIL: launcher did not use the bundled interpreter"; exit 1; }
+
 echo "PASS: layout.exec emits ready-to-run libexec app"
