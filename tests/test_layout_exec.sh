@@ -87,4 +87,11 @@ test -x dist/meteorite/bin/luajit || { echo "FAIL: declared interpreter not bund
 test ! -e dist/meteorite/bin/lua || { echo "FAIL: a runtime other than the declared interpreter was bundled"; exit 1; }
 test "$(dist/meteorite/bin/meteorite)" = "bundled-luajit" || { echo "FAIL: launcher did not use the bundled interpreter"; exit 1; }
 
+# native_modules = false leaves projected C modules to the consumer's env (a
+# target "any" release must not carry the exporting host's binaries).
+sed -i.bak 's/bundle_interpreter = true,/bundle_interpreter = true, native_modules = false,/' partiture.lua
+"${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" play partiture.lua > "$WORK_DIR/run-nonative.log" 2>&1 || { cat "$WORK_DIR/run-nonative.log"; exit 1; }
+test ! -e dist/meteorite/libexec/meteorite/lib/meteorite_native.so || { echo "FAIL: native_modules = false still copied a C module"; exit 1; }
+test -f dist/meteorite/libexec/meteorite/lua/helper/message.lua || { echo "FAIL: native_modules = false dropped a Lua module"; exit 1; }
+
 echo "PASS: layout.exec emits ready-to-run libexec app"

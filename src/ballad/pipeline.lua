@@ -6,6 +6,7 @@ local plugin_host = require("ballad.plugin_host")
 local conventions = require("ballad.conventions")
 local control_mod = require("ballad.control")
 local diagnostic = require("ballad.diagnostic")
+local plugin_fs = require("ballad.plugin_fs")
 
 --- Append one NDJSON event to a run's events.ndjson, creating the run
 --- directory if needed. Single point of truth for the event log's on-disk
@@ -1773,6 +1774,7 @@ function Pipeline:execute()
       fail = function(msg) self._context:fail(msg) end,
       metadata = function(key, value) self._context:metadata(key, value) end,
       native_task = function(_, opts) return self._context:native_task(opts) end,
+      fs = plugin_fs,
     }
 
     self._context._metadata._current_plugin = node.plugin

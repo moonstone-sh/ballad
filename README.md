@@ -203,6 +203,39 @@ Core namespaces:
 - `p.sink.file_graph(input, opts)` writes file graph JSON.
 - `p.sink.artifact(input, opts)` writes a single artifact output.
 
+### Plugin file-system access (`ctx.fs`)
+
+Plugin methods run inside Ballad's process. They must not load C modules of
+their own: a module built for another Lua ABI (a LuaJIT project's
+LuaFileSystem under Ballad's Lua 5.4) crashes the process. Ballad depends on
+LuaFileSystem itself and offers what plugins need on the method context
+(since 0.5.1):
+
+```lua
+local function scan(ctx, inputs, opts)
+  local names, err = ctx.fs.list("src")            -- sorted, without . and ..
+  if not names then ctx.fail(err) end
+  local info = ctx.fs.stat("src/main.lua")          -- follows symlinks
+  local link = ctx.fs.lstat("src/current")          -- the link itself, with .target
+  assert(ctx.fs.mkdir(".cache/scan", { parents = true }))
+  -- info = { type = "file", size = 1234, modified = 1796850792, permissions = "rw-r--r--" }
+end
+```
+
+- `list(dir)` returns entry names, or `nil, message`.
+- `stat(path)` / `lstat(path)` return `{ type, size, modified, permissions }`
+  (`lstat` adds `target` for a link), or `nil, message` when the path is
+  missing or unreadable. `type` is LuaFileSystem's mode: `"file"`,
+  `"directory"`, `"link"`, and so on.
+- `mkdir(path, { parents = true })` returns `true` or `nil, message`. An
+  existing directory is success; without `parents` a missing parent is an
+  error.
+
+Relative paths resolve against Ballad's working directory (the partiture's
+project). Paths read through `ctx.fs` are not part of a node's cache key:
+declare them as inputs, or keep the method `cacheable = false`. A plugin that
+must also run on older Ballad versions can check `if ctx.fs then ... end`.
+
 ## Executable App Layout
 
 Use `layout.exec` for a distributable app directory with a launcher under `bin/` and project/runtime files under `libexec/`:
@@ -409,6 +442,9 @@ local app = layout.libexec(project, {
 `include` selects project files, `lua_paths` configures the launcher's module
 roots, and `packages` restricts projected Lua/C modules to the named runtime
 package closure.
+`native_modules = false` leaves projected C modules out of `lib/`. Use it for
+a `target = "any"` release whose native dependencies Moonstone builds for each
+consumer (Ballad's own export does this for LuaFileSystem).
 
 See [docs/INPUTS_AND_OUTPUTS.md](docs/INPUTS_AND_OUTPUTS.md) for detailed documentation on `inputs`, `outputs`, caching, and terminal sinks (`p.sink.none`).
 

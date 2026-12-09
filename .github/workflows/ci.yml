@@ -49,6 +49,7 @@ jobs:
             lua tests/test_store_contract.lua
             lua tests/test_package_selection.lua
             lua tests/test_moonstone_tasks.lua
+            lua tests/test_plugin_fs.lua
             ./tests/test_incremental.sh
             ./tests/test_flavors.sh
             ./tests/test_pipeline_progress_events.sh

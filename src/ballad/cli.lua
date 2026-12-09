@@ -190,7 +190,7 @@ local function build_app()
   local app
   app = c.create({
     name = "ballad",
-    version = "0.5.0",
+    version = "0.5.1",
     description = "Deterministic Lua project exporter and bundler for Moonstone",
 
     root = c.node({

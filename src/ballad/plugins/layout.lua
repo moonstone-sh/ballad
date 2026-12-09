@@ -185,7 +185,10 @@ local function build_libexec_layout(ctx, inputs, opts, method_name, layout_name)
     end
   end
   local lib_module_root = path.join(meta.root, ".moonstone/env/lib/lua", path.abi_directory(meta.abi))
-  if fs.is_dir(lib_module_root) then
+  -- `native_modules = false` leaves C modules to the consumer's Moonstone
+  -- environment: a `target = "any"` artifact must not carry the exporting
+  -- host's binaries, and its declared dependencies are built per consumer.
+  if opts.native_modules ~= false and fs.is_dir(lib_module_root) then
     for _, module_path in ipairs(fs.list_files(lib_module_root)) do
       if fs.is_binary_module(module_path) then
         local relative = path.relative(module_path, lib_module_root)

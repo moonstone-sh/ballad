@@ -276,6 +276,7 @@ if _G.PipelineContext then function PipelineContext:use(plugin_ref) end end
 ---@field fail fun(message: string)
 ---@field metadata fun(key: string, value: any)
 ---@field native_task fun(self: PluginCtx, opts: NativeTaskOptions): AssetSet
+---@field fs PluginFs directory listing, stat/lstat and mkdir backed by Ballad's own LuaFileSystem (0.5.1)
 
 ---@class PluginProxy: table
 ---@field _name? string
@@ -345,6 +346,7 @@ if _G.PipelineContext then function PipelineContext:use(plugin_ref) end end
 ---@field exclude string[]|nil Project file glob patterns to omit after inclusion.
 ---@field lua_paths string[]|nil Relative Lua module roots in the launcher; defaults to `{ "lua", "src" }`.
 ---@field packages string[]|nil Package names whose projected Lua/C modules are included; defaults to all runtime-projected modules.
+---@field native_modules boolean|nil Copy projected C modules into `lib/`; defaults to true. Set false for `target = "any"` artifacts whose native dependencies Moonstone builds for each consumer.
 ---@field depends_on NodeHandle|NodeHandle[]|nil Nodes that must finish before the layout reads generated project files.
 
 ---@class LayoutExecOptions: LayoutLibexecOptions
