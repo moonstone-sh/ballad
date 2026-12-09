@@ -33,29 +33,53 @@ local plugin_fs = {}
 local lfs_module = nil
 local lfs_error = nil
 
--- Moonstone versions that do not project a tool's native modules into
--- LUA_CPATH still export the package root. Only the running interpreter's ABI
--- directory is searched: a C module built for another ABI crashes the process.
-local function package_root_cpath(root)
-  local abi = _VERSION:match("^Lua (%d+%.%d+)$") or "5.1"
-  local dir = root .. "/lib/lua/" .. abi
-  return table.concat({ dir .. "/?.so", dir .. "/?.dylib", dir .. "/?.dll" }, ";")
+local ABI = _VERSION:match("^Lua (%d+%.%d+)$") or "5.1"
+
+-- Ballad can run inside a project on another interpreter (a LuaJIT project's
+-- env puts lib/lua/5.1 on LUA_CPATH). A C module built for another ABI
+-- crashes the process when loaded, so drop every cpath entry tagged with a
+-- different `lua/X.Y` directory before searching.
+local function running_abi_cpath(cpath)
+  local kept = {}
+  for entry in cpath:gmatch("[^;]+") do
+    local tagged = entry:match("[/\\]lua[/\\](%d+%.%d+)[/\\]")
+    if not tagged or tagged == ABI then kept[#kept + 1] = entry end
+  end
+  return table.concat(kept, ";")
+end
+
+local function load_from(cpath)
+  local file, search_err = package.searchpath("lfs", cpath)
+  if not file then return nil, search_err end
+  local open, load_err = package.loadlib(file, "luaopen_lfs")
+  if not open then return nil, file .. ": " .. tostring(load_err) end
+  local module = open("lfs")
+  if type(module) ~= "table" then module = package.loaded.lfs end
+  package.loaded.lfs = module
+  return module
 end
 
 ---@return table
 local function lfs()
   if lfs_module then return lfs_module end
   if lfs_error then error(lfs_error, 0) end
-  local ok, module = pcall(require, "lfs")
-  if not ok then
+  local module, err = package.loaded.lfs, nil
+  if type(module) ~= "table" then
+    module, err = load_from(running_abi_cpath(package.cpath))
+  end
+  if not module then
+    -- Moonstone versions that do not project a tool's native modules into
+    -- LUA_CPATH still export the package root.
     local root = os.getenv("MOONSTONE_PACKAGE_ROOT_LUAFILESYSTEM")
     if root and root ~= "" then
-      package.cpath = package_root_cpath(root) .. ";" .. package.cpath
-      ok, module = pcall(require, "lfs")
+      local dir = root .. "/lib/lua/" .. ABI
+      local root_err
+      module, root_err = load_from(table.concat({ dir .. "/?.so", dir .. "/?.dylib", dir .. "/?.dll" }, ";"))
+      if not module then err = tostring(err) .. tostring(root_err) end
     end
   end
-  if not ok then
-    lfs_error = "ctx.fs requires LuaFileSystem in Ballad's environment: " .. tostring(module)
+  if not module then
+    lfs_error = "ctx.fs requires LuaFileSystem built for Lua " .. ABI .. " in Ballad's environment:" .. tostring(err)
     error(lfs_error, 0)
   end
   lfs_module = module

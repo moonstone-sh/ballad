@@ -101,12 +101,18 @@ check(not pcall(plugin_fs.list, nil), "list(nil) raises")
 check(not pcall(plugin_fs.stat, ""), "stat('') raises")
 check(not pcall(plugin_fs.mkdir, work .. "/m", true), "mkdir with non-table options raises")
 
--- Without LuaFileSystem, ctx.fs raises a clear error instead of failing late.
+-- Without LuaFileSystem for this ABI, ctx.fs raises a clear error instead of
+-- failing late, and never loads an lfs built for another ABI (that crashes).
 local interpreter = arg and arg[-1] or "lua"
+local running_abi = _VERSION:match("^Lua (%d+%.%d+)$")
+local other_abi = running_abi == "5.1" and "5.4" or "5.1"
+local foreign = work .. "/foreign/lib/lua/" .. other_abi
+sh("mkdir -p " .. process.quote(foreign))
+write(foreign .. "/lfs.so", "not a shared object\n")
 local probe_script = work .. "/no-lfs.lua"
 write(probe_script, table.concat({
   "package.path = " .. string.format("%q", ROOT .. "/src/?.lua;") .. " .. package.path",
-  "package.cpath = ''",
+  "package.cpath = " .. string.format("%q", foreign .. "/?.so"),
   "package.preload.lfs = nil",
   "local ok, err = pcall(require('ballad.plugin_fs').list, '.')",
   "io.write(tostring(ok), ' ', tostring(err))",
@@ -115,6 +121,7 @@ local pipe = assert(io.popen("env -u MOONSTONE_PACKAGE_ROOT_LUAFILESYSTEM " .. p
 local no_lfs = pipe:read("*a")
 pipe:close()
 check(no_lfs:find("^false ctx.fs requires LuaFileSystem") ~= nil, "missing LuaFileSystem raises a clear error, got: " .. no_lfs)
+check(not no_lfs:find(foreign, 1, true), "an lfs under another ABI's lua/X.Y directory is never tried, got: " .. no_lfs)
 
 -- Plugin methods receive the same API as ctx.fs during a pipeline run.
 local partiture = require("ballad.partiture")
