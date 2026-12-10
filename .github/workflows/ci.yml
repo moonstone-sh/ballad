@@ -20,7 +20,7 @@ jobs:
           repository: moonstone-sh/moonstone
           # Pinned to an explicit SHA, not a floating branch -- see
           # release.yml's own comment on this same checkout for why.
-          ref: 246440ac47a8e58ce4198e262f88ebc18e34dcfd
+          ref: 9be2edf63102daf45d0a9420621aaa9ffd8e39d9
           path: .ci/moonstone
       - uses: actions/checkout@v4
         with:
