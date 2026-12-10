@@ -78,6 +78,7 @@ local path = require("ballad.path")
 local process = require("ballad.process")
 local project_mod = require("ballad.project")
 local dkjson = require("dkjson")
+local conventions = require("ballad.conventions")
 
 registry.name = "ballad.moonstone_registry"
 registry.version = "0.1.0"
@@ -179,6 +180,15 @@ local function project_asset_from_inputs(inputs)
 			if asset.kind == "project" then return asset end
 		end
 	end
+	return nil
+end
+
+---The manifest description of the moonstone.project feeding this node, if any.
+local function project_description(inputs)
+	local asset = project_asset_from_inputs(inputs)
+	local manifest = asset and asset.metadata and asset.metadata.manifest
+	local description = manifest and manifest.package and manifest.package.description
+	if type(description) == "string" and description ~= "" then return description end
 	return nil
 end
 
@@ -890,7 +900,7 @@ registry.package = function(ctx, inputs, opts)
 		'name = "' .. pkg_name .. '"',
 		'version = "' .. version .. '"',
 		'kind = "' .. (opts.kind or meta.kind or "bin") .. '"',
-		'description = "Exported ' .. pkg_name .. ' package"',
+		"description = " .. toml_quote(opts.description or project_description(inputs) or ("Exported " .. pkg_name .. " package")),
 	}
 	if readme_content then
 		table.insert(package_lines, "readme = " .. toml_quote(README_SIDECAR))
@@ -1487,5 +1497,318 @@ end
 --- relationship becomes a portable one, and that transformation is worth
 --- pinning directly rather than only through a full registry export.
 registry.__normalize_release_dependency = normalize_release_dependency
+
+local NATIVE_BUILD_CONTRACT = "moonstone:native-build:v1"
+
+local function artifact_block_field(block, field)
+	return block:match("\n" .. field .. ' = "([^"]*)"') or block:match("^" .. field .. ' = "([^"]*)"')
+end
+
+---Package a lib for one target: its Lua modules, the Lua C modules Moonstone
+---builds for that target from `[[build.lua_cmodule]]` (`moon build --target`),
+---and optional type stubs under `types/`. Produces a single-artifact
+---descriptor; compose several targets with `registry.release`.
+---
+---Archive layout: Lua modules at their module paths (`libsql/init.lua`),
+---C modules under `lib/` (`lib/libsql_native.so`, `.dll` on Windows),
+---stubs under `types/` (projected by Moonstone to `share/types/<package>/`).
+---@param ctx PluginCtx
+---@param inputs AssetSet[] a moonstone.project node
+---@param opts table { target, name?, version?, description?, lua_abi?, runtime?, lua_modules, types?, readme?, moon?, out? }
+---@return AssetSet
+registry.native_package = function(ctx, inputs, opts)
+	opts = opts or {}
+	require_posix_registry(ctx, "registry.native_package")
+	local project_asset = project_asset_from_inputs(inputs)
+	if not project_asset then ctx.fail("registry.native_package requires a moonstone.project node as input") end
+	local meta = project_asset.metadata or {}
+	local manifest_pkg = meta.manifest and meta.manifest.package or {}
+	local root = meta.root or "."
+	local target = opts.target
+	if type(target) ~= "string" or target == "" or target == "any" or target == "source" then
+		ctx.fail("registry.native_package requires opts.target, a concrete Moonstone target such as x86_64-linux-gnu")
+	end
+	local pkg_name = opts.name or manifest_pkg.registry_name or manifest_pkg.name
+	local version = opts.version or manifest_pkg.version
+	if not pkg_name or not version then ctx.fail("registry.native_package could not infer name/version; set opts.name and opts.version") end
+	local lua_abi = tostring(opts.lua_abi or meta.abi or "5.1")
+	-- Spell the ABI as Moonstone manifests do ("5.1"), whatever the env says ("lua51").
+	local major, minor = lua_abi:match("^lua%-?(%d)%.?(%d)$")
+	if major then lua_abi = major .. "." .. minor end
+	local runtime = normalize_runtime_spec(opts.runtime or opts.runtime_spec)
+	local local_name = pkg_name:match("/([^/]+)$") or pkg_name
+	local out_dir = opts.out or path.join(".ballad/tmp/registry-native-" .. tostring(ctx.node.id), "registry-artifact")
+	local work_dir = path.join(path.dirname(out_dir), ".native-work-" .. local_name .. "-" .. target)
+	fs.remove_tree(out_dir)
+	fs.remove_tree(work_dir)
+	fs.mkdir(out_dir)
+
+	-- 1. Lua C modules for this target, built by Moonstone.
+	local moon_bin = configured_moon_cli(opts)
+	local stage = path.absolute(path.join(work_dir, "native"))
+	local result = process.capture_run({ tool = moon_bin, args = { "-C", root, "build", "--target", target, "--out", stage, "--json" } })
+	if result.exit_code ~= 0 then
+		ctx.fail("moon build --target " .. target .. " failed for " .. pkg_name .. ": "
+			.. ((result.stderr and result.stderr ~= "") and result.stderr or (result.stdout or "")))
+	end
+	local document = dkjson.decode(result.stdout or "")
+	if type(document) ~= "table" or document.contract ~= NATIVE_BUILD_CONTRACT or type(document.modules) ~= "table" then
+		ctx.fail("registry.native_package requires Moonstone's " .. NATIVE_BUILD_CONTRACT .. " (`moon build --json`); upgrade Moonstone")
+	end
+	if #document.modules == 0 then
+		ctx.fail("registry.native_package: " .. pkg_name .. " declares no [[build.lua_cmodule]]; use registry.source_package for pure-Lua libraries")
+	end
+
+	-- 2. Entries: Lua modules, C modules, stubs.
+	local entries, provides = {}, {}
+	local seen = {}
+	local function add(virtual_path, source_path, provision)
+		if seen[virtual_path] then ctx.fail("registry.native_package archive path collision: " .. virtual_path) end
+		seen[virtual_path] = true
+		entries[#entries + 1] = { virtual_path = virtual_path, source_path = source_path, mode = "0644" }
+		if provision then provides[#provides + 1] = provision end
+	end
+	local collected = conventions.expand_collect({ lua_modules = opts.lua_modules or {} }, root).lua_modules or {}
+	if #collected == 0 then ctx.fail("registry.native_package requires opts.lua_modules (conventions.tree/file); a lib needs its Lua entry module") end
+	for _, entry in ipairs(collected) do
+		local source = path.is_absolute(entry.path) and entry.path or path.join(root, entry.path)
+		add(entry.name, source, { kind = "lua_module", name = entry.name, path = entry.name })
+	end
+	for _, module in ipairs(document.modules) do
+		local virtual_path = "lib/" .. module.path
+		add(virtual_path, module.staged, { kind = "lua_cmodule", name = module.name, path = virtual_path })
+	end
+	if opts.types then
+		local types_root = path.join(root, opts.types)
+		if not fs.is_dir(types_root) then ctx.fail("registry.native_package types directory does not exist: " .. opts.types) end
+		for _, file_path in ipairs(fs.list_files(types_root)) do
+			add("types/" .. path.relative(file_path, types_root), file_path, nil)
+		end
+	end
+
+	local tarball_name = local_name .. "-" .. version .. "-" .. target .. ".tar.gz"
+	local tarball_path = path.join(out_dir, tarball_name)
+	print("Creating registry artifact: " .. tarball_name)
+	local artifact_result = create_tar_gz(ctx, opts, tarball_path, sort_archive_entries(ctx, entries))
+	local blob_hash, blob_bytes = artifact_result.b3, artifact_result.bytes
+
+	table.sort(provides, function(a, b)
+		if a.kind == b.kind then return a.name < b.name end
+		return a.kind < b.kind
+	end)
+	local provides_values = {}
+	for _, provision in ipairs(provides) do
+		provides_values[#provides_values + 1] = provision.kind .. ":" .. provision.name .. ":" .. provision.path
+	end
+	local dependency_entries = release_dependencies(ctx, inputs, opts)
+	local recipe_text = table.concat({
+		"schema=moonstone.recipe.v0",
+		"kind=prebuilt-artifact",
+		"name=" .. pkg_name,
+		"version=" .. version,
+		"materializer=archive",
+		"target=" .. target,
+		"lua_abi=" .. lua_abi,
+		"provides=" .. table.concat(provides_values, ","),
+		"dependencies=" .. dependency_recipe_value(dependency_entries),
+		"",
+	}, "\n")
+	fs.mkdir(work_dir)
+	local recipe_hash = canonical_recipe_hash(ctx, opts, recipe_text, work_dir)
+	local digest = blob_hash:sub(4)
+	local url = string.format("blobs/b3/%s/%s/%s.tar.gz", digest:sub(1, 2), digest:sub(3, 4), digest)
+	local api = lua_abi:gsub("^lua%-", ""):gsub("^lua", "")
+
+	local readme_content = resolve_readme_content(inputs, opts)
+	local package_lines = {
+		"[package]",
+		"name = " .. toml_quote(pkg_name),
+		"version = " .. toml_quote(version),
+		"kind = " .. toml_quote(opts.kind or "lib"),
+		"description = " .. toml_quote(opts.description or manifest_pkg.description or pkg_name),
+	}
+	if readme_content then table.insert(package_lines, "readme = " .. toml_quote(README_SIDECAR)) end
+	append_origin(package_lines, resolve_origin(inputs, opts))
+	local dependency_section = dependency_sections(dependency_entries)
+	if dependency_section ~= "" then
+		table.insert(package_lines, "")
+		table.insert(package_lines, dependency_section)
+	end
+	for _, line in ipairs({
+		"",
+		"[[artifacts]]",
+		"id = " .. toml_quote("lib-" .. target .. "-" .. api),
+		'kind = "compiled"',
+		"target = " .. toml_quote(target),
+		"lua_api = " .. toml_quote(api),
+		"lua_abi = " .. toml_quote(lua_abi),
+	}) do table.insert(package_lines, line) end
+	if runtime then table.insert(package_lines, "runtime = " .. toml_quote(runtime)) end
+	for _, line in ipairs({
+		'format = "tar.gz"',
+		"url = " .. toml_quote(url),
+		"hash = " .. toml_quote(blob_hash),
+		"recipe_hash = " .. toml_quote(recipe_hash),
+		"bytes = " .. tostring(blob_bytes),
+		"",
+		"[artifacts.materialize]",
+		'type = "archive"',
+		"strip_components = 0",
+	}) do table.insert(package_lines, line) end
+	for _, provision in ipairs(provides) do
+		table.insert(package_lines, "")
+		table.insert(package_lines, "[[artifacts.provides]]")
+		table.insert(package_lines, "kind = " .. toml_quote(provision.kind))
+		table.insert(package_lines, "name = " .. toml_quote(provision.name))
+		table.insert(package_lines, "path = " .. toml_quote(provision.path))
+	end
+	fs.write_file(path.join(out_dir, "package.toml"), table.concat(package_lines, "\n") .. "\n")
+	if readme_content then fs.write_file(path.join(out_dir, README_SIDECAR), readme_content) end
+	fs.remove_tree(work_dir)
+	print("Registry artifact ready in " .. out_dir)
+
+	local assets = graph.AssetSet.new()
+	assets:add(ctx.graph:add_asset({
+		kind = "registry",
+		virtual_path = out_dir,
+		output_path = out_dir,
+		metadata = {
+			kind = "native",
+			name = pkg_name,
+			version = version,
+			target = target,
+			lua_abi = lua_abi,
+			tarball = tarball_path,
+			package_toml = path.join(out_dir, "package.toml"),
+			readme = readme_content and path.join(out_dir, README_SIDECAR) or nil,
+		},
+	}))
+	return assets
+end
+
+---Compose several single-artifact registry packages of one name and version
+---(registry.package, registry.native_package or registry.source_package
+---outputs, e.g. one per target or Lua ABI) into one release: one descriptor
+---with an `[[artifacts]]` entry per input, every blob beside it, and a
+---publish.sh that uploads them all. The first input's `[package]` header
+---(name, version, description, dependencies) is the release's header.
+---@param ctx PluginCtx
+---@param inputs AssetSet[] registry outputs
+---@param opts table { out?, moon? }
+---@return AssetSet
+registry.release = function(ctx, inputs, opts)
+	opts = opts or {}
+	local parts = {}
+	for _, input in ipairs(inputs or {}) do
+		for _, asset in ipairs(input.assets or {}) do
+			if asset.kind == "registry" and asset.metadata and asset.metadata.package_toml and asset.metadata.tarball then
+				parts[#parts + 1] = asset
+			end
+		end
+	end
+	if #parts < 1 then ctx.fail("registry.release requires registry package nodes as inputs") end
+	local header, name, version
+	local blocks, blobs, pairs_seen = {}, {}, {}
+	for index, asset in ipairs(parts) do
+		local text = fs.read_file(asset.metadata.package_toml) or ctx.fail("registry.release cannot read " .. asset.metadata.package_toml)
+		local first = text:find("\n%[%[artifacts%]%]\n")
+		if not first then ctx.fail("registry.release: no [[artifacts]] in " .. asset.metadata.package_toml) end
+		local part_header = text:sub(1, first)
+		local part_name = part_header:match('\nname = "([^"]*)"') or part_header:match('^%[package%]\nname = "([^"]*)"')
+		local part_version = part_header:match('\nversion = "([^"]*)"')
+		if index == 1 then
+			header, name, version = part_header, part_name, part_version
+		elseif part_name ~= name or part_version ~= version then
+			ctx.fail("registry.release inputs disagree: " .. tostring(name) .. "@" .. tostring(version)
+				.. " and " .. tostring(part_name) .. "@" .. tostring(part_version))
+		end
+		local body = text:sub(first + 1)
+		-- One input may already carry several artifacts; split on each header.
+		local starts = {}
+		local position = 1
+		while true do
+			local at = body:find("%[%[artifacts%]%]\n", position)
+			if not at then break end
+			starts[#starts + 1] = at
+			position = at + 1
+		end
+		for block_index, at in ipairs(starts) do
+			local block = body:sub(at, (starts[block_index + 1] or (#body + 1)) - 1)
+			local key = tostring(artifact_block_field(block, "target")) .. "/" .. tostring(artifact_block_field(block, "lua_abi") or "")
+			if pairs_seen[key] then
+				ctx.fail("registry.release: two artifacts for target/lua_abi " .. key .. " (" .. pairs_seen[key] .. ", " .. asset.metadata.package_toml .. ")")
+			end
+			pairs_seen[key] = asset.metadata.package_toml
+			blocks[#blocks + 1] = (block:gsub("\n+$", ""))
+		end
+		blobs[#blobs + 1] = asset.metadata.tarball
+	end
+
+	local local_name = name:match("/([^/]+)$") or name
+	local out_dir = opts.out or path.join(".ballad/tmp/registry-release-" .. tostring(ctx.node.id), "registry-release")
+	fs.remove_tree(out_dir)
+	fs.mkdir(out_dir)
+	local blob_names = {}
+	for _, blob in ipairs(blobs) do
+		local blob_name = path.basename(blob)
+		if blob_names[blob_name] then ctx.fail("registry.release: two archives named " .. blob_name) end
+		blob_names[blob_name] = true
+		fs.copy_file(blob, path.join(out_dir, blob_name))
+	end
+	local readme_field = ""
+	for _, asset in ipairs(parts) do
+		if asset.metadata.readme and fs.read_file(asset.metadata.readme) then
+			fs.copy_file(asset.metadata.readme, path.join(out_dir, README_SIDECAR))
+			readme_field = ' -F readme=@"$(dirname "$0")/' .. README_SIDECAR .. '"'
+			break
+		end
+	end
+	fs.write_file(path.join(out_dir, "package.toml"), (header:gsub("\n+$", "")) .. "\n\n" .. table.concat(blocks, "\n\n") .. "\n")
+
+	local sorted_blobs = {}
+	for blob_name in pairs(blob_names) do sorted_blobs[#sorted_blobs + 1] = blob_name end
+	table.sort(sorted_blobs)
+	local blob_fields, artifact_args = {}, {}
+	for _, blob_name in ipairs(sorted_blobs) do
+		blob_fields[#blob_fields + 1] = '-F blob=@"$here/' .. blob_name .. '"'
+		artifact_args[#artifact_args + 1] = '--artifact "$here/' .. blob_name .. '"'
+	end
+	local publish_lines = {
+		"#!/usr/bin/env sh",
+		"# Publish " .. name .. "@" .. version .. " with " .. #blocks .. " artifact(s).",
+		"# MOONSTONE_REGISTRY_FILE=<dir>: publish into a local file registry with moon.",
+		"# Otherwise: one multipart request, the descriptor plus every blob (field `blob`, repeated).",
+		"set -eu",
+		'here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"',
+		'if [ -n "${MOONSTONE_REGISTRY_FILE:-}" ]; then',
+		'  exec "${MOONSTONE_CLI:-moon}" registry --file "$MOONSTONE_REGISTRY_FILE" publish --descriptor "$here/package.toml" ' .. table.concat(artifact_args, " "),
+		"fi",
+		': "${MOONSTONE_TOKEN:?Set MOONSTONE_TOKEN to a write:registry API token}"',
+		'curl --fail-with-body -H "Authorization: Bearer $MOONSTONE_TOKEN" -F descriptor=@"$here/package.toml"'
+			.. readme_field:gsub('%$%(dirname "%$0"%)', "$here") .. " " .. table.concat(blob_fields, " ")
+			.. ' "${MOONSTONE_PUBLISH_URL:-https://registry.moonstone.sh/api/registry/v0/publish}"',
+	}
+	local publish_path = path.join(out_dir, "publish.sh")
+	fs.write_file(publish_path, table.concat(publish_lines, "\n") .. "\n")
+	fs.chmod(publish_path, "+x")
+	print("Registry release ready in " .. out_dir .. " (" .. #blocks .. " artifacts)")
+
+	local assets = graph.AssetSet.new()
+	assets:add(ctx.graph:add_asset({
+		kind = "registry",
+		virtual_path = out_dir,
+		output_path = out_dir,
+		metadata = {
+			kind = "release",
+			name = name,
+			version = version,
+			artifacts = #blocks,
+			package_toml = path.join(out_dir, "package.toml"),
+			publish_sh = publish_path,
+			local_name = local_name,
+		},
+	}))
+	return assets
+end
 
 return registry

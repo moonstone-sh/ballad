@@ -330,4 +330,12 @@ function conventions.source_package(project, opts)
   return result
 end
 
+---Expand `collect` declarations (conventions.file / conventions.tree) against a project root.
+---@param collect table<string, table[]>
+---@param project_root string
+---@return table<string, {name: string, path: string}[]>
+function conventions.expand_collect(collect, project_root)
+  return expand_collect(collect, project_root)
+end
+
 return conventions

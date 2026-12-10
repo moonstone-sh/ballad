@@ -69,6 +69,7 @@ jobs:
              ./tests/test_publish_verification.sh
              ./tests/test_registry_artifact_create.sh
              ./tests/test_registry_source_package.sh
+             ./tests/test_registry_release.sh
             ./tests/test_runtime_registry.sh
           '
           moon run play

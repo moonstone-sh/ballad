@@ -229,6 +229,9 @@ tool `layout.exec`, and runnable `layout.flat` outputs include a sibling `.cmd`
 launcher for PowerShell and `cmd.exe`; keep using the extensionless launcher on
 POSIX. The Windows launchers prefer a bundled `bin/lua.exe` or
 `bin/luajit.exe`, then `BALLAD_LUA`, then the configured interpreter.
+With `bundle_interpreter = true`, `layout.exec` copies only the declared
+`interpreter` from `.moonstone/env/bin`, even when the env also projects another
+runtime for tools.
 
 Use structured native tasks on Windows:
 
@@ -498,6 +501,38 @@ Ballad is distributed as a portable Moonstone `bin` package. The artifact contai
 
 The release process is maintained with Moonstone's repository release tooling;
 see that repository's release documentation for the current packaging command.
+
+## Prebuilt Native Package (one artifact per target)
+
+For a library whose Lua C module is a Rust crate declared with
+`[[build.lua_cmodule]]` (Moonstone 0.9), build one archive per target with
+`registry.native_package` and merge them into one descriptor with
+`registry.release`:
+
+```lua
+local convention = ballad.conventions
+local project = moonstone.project({ root = "." })
+local targets = { "x86_64-linux-gnu", "x86_64-windows-gnu", "aarch64-macos" }
+local parts = {}
+for i, target in ipairs(targets) do
+  parts[i] = moonstone.registry.native_package(project, {
+    target = target,                                -- runs `moon build --target`
+    lua_modules = { convention.tree("src") },       -- archived at their module paths
+    types = "types",                                -- LuaLS stubs, archived under types/
+    readme = "README.md",
+  })
+end
+local release = moonstone.registry.release(parts, {})
+p.sink.artifact(release, { out = "dist/registry/libsql" })
+```
+
+Each archive is `<name>-<version>-<target>.tar.gz` with Lua modules, C modules
+under `lib/` and stubs under `types/`. `release` refuses two parts for the same
+target and Lua ABI, and writes `package.toml` (one `[[artifacts]]` per target),
+the archives, and `publish.sh`, which publishes every archive in one call
+(`MOONSTONE_REGISTRY_FILE=<dir>` publishes to a local file registry instead).
+Cross targets need cargo to find a linker for them; that toolchain is the
+package's own setup.
 
 ## Source-Built Registry Package
 

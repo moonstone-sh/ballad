@@ -210,7 +210,14 @@ local function build_libexec_layout(ctx, inputs, opts, method_name, layout_name)
       end
     else
       local env_bin_dir = path.join(meta.root, ".moonstone/env/bin")
-      for _, rt_name in ipairs({ "lua", "luajit", "lua.exe", "luajit.exe" }) do
+      -- Bundle only the declared interpreter: an env can also project other
+      -- runtimes for its tools (e.g. lua 5.4 beside luajit), and the launcher
+      -- prefers bin/lua, so bundling it would run the app on the wrong runtime.
+      local runtime_names = { "lua", "luajit", "lua.exe", "luajit.exe" }
+      if interpreter == "lua" or interpreter == "luajit" then
+        runtime_names = { interpreter, interpreter .. ".exe" }
+      end
+      for _, rt_name in ipairs(runtime_names) do
         local bfile = path.join(env_bin_dir, rt_name)
         local target = fs.readlink(bfile)
         if target and target ~= bfile and fs.is_file(target) then
