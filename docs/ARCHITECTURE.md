@@ -60,6 +60,13 @@ Plugins provide transforms only. Ballad core owns run boundaries and terminal ma
 source -> transform -> sink
 ```
 
+Plugin methods receive a context (`PluginCtx` in `src/ballad/types.lua`) with
+the graph, the node, `warn`/`fail`/`metadata`, `native_task`, and `fs`. `fs`
+(`ballad.plugin_fs`) lists directories, stats paths and creates directories
+through Ballad's own LuaFileSystem dependency, so plugins never load a C module
+into Ballad's process (one built for another Lua ABI crashes it). It does not
+record what a plugin reads: those paths are not in the node's cache key.
+
 The Moonstone plugin can introduce a synchronized executable scope with
 `moonstone.tool(project, { name = "tool-name" })`. It emits a generic tool
 asset plus source assets for the scope's executable, Lua roots, native-module

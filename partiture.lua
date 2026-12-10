@@ -16,7 +16,10 @@ return ballad.partiture(function(p)
 		include = {
 			"src/**",
 		},
-
+		-- The release is target "any": LuaFileSystem is a declared runtime
+		-- dependency that Moonstone builds for each consumer, so this host's
+		-- lfs binary stays out of the archive.
+		native_modules = false,
 	})
 
 	local registry_artifact = moonstone.registry.package(app, {
