@@ -31,6 +31,6 @@ constraint = "^0.3.0"
 role = "runtime"
 
 [scripts]
-play = 'lua src/main.lua play partiture.lua "$@"'
-package-ballad-watch = 'lua src/main.lua play partiture.ballad-watch.lua "$@"'
+play = 'lua src/main.lua play partiture.lua'
+package-ballad-watch = 'lua src/main.lua play partiture.ballad-watch.lua'
 help = "lua src/main.lua --help"
