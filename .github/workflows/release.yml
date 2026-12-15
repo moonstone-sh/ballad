@@ -37,7 +37,7 @@ jobs:
           # anything in this repo) -- matches the SHA-pinning hydronium's
           # own CI already uses for the same cross-repo checkout. Bump
           # this whenever moonstone gains a fix this pipeline needs.
-          ref: 9be2edf63102daf45d0a9420621aaa9ffd8e39d9
+          ref: fffd31f7cae94ba4b2ff75c82f914a863a69a4f8 # Moonstone 0.11.6
           path: .ci/moonstone
       - uses: mlugg/setup-zig@v2
         with:
