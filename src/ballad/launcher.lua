@@ -46,6 +46,10 @@ function launcher.windows_libexec(opts)
     lines[#lines + 1] = 'set "LUA_PATH=' .. windows_lua_path(opts.libexec_root, opts.lua_paths or { "lua", "src" }) .. '"'
     lines[#lines + 1] = 'set "LUA_CPATH=%LIBEXEC%\\lib\\?.dll;%LIBEXEC%\\lib\\?\\?.dll;%LUA_CPATH%;;"'
   end
+  -- Packages' native libraries (layout.lua native_libraries).
+  for _, name in ipairs(opts.package_roots or {}) do
+    lines[#lines + 1] = 'set "' .. name .. '=%LIBEXEC%\\lib\\native"'
+  end
   if opts.path_prepend then lines[#lines + 1] = 'set "PATH=%LIBEXEC%\\bin;%PATH%"' end
   if opts.direct then
     lines[#lines + 1] = '"%LIBEXEC%\\' .. win_path(opts.entry) .. '" %*'

@@ -81,6 +81,8 @@ local LUA_PATH_VERSION_PROPAGATION = {
   'done',
 }
 
+local native_libraries = require("ballad.native_libraries").collect
+
 local function lua_path_prefixes(roots)
   local prefixes = {}
   for _, root in ipairs(roots) do
@@ -199,6 +201,10 @@ local function build_libexec_layout(ctx, inputs, opts, method_name, layout_name)
       end
     end
   end
+  local native_libs, native_owners = native_libraries(meta, opts)
+  for _, library in ipairs(native_libs) do
+    add_file({ src = library.src, dest = libexec_root .. "/lib/native/" .. library.relative, kind = "package" })
+  end
   if opts.bundle_runtime or opts.bundle_interpreter then
     local rt = meta.runtime or {}
     local art_path = meta.runtime_path or rt.artifact_path
@@ -253,6 +259,9 @@ local function build_libexec_layout(ctx, inputs, opts, method_name, layout_name)
       'export LUA_PATH="' .. lua_path_prefixes(lua_paths) .. ';${LUA_PATH:-};;"',
       'export LUA_CPATH="$LIBEXEC/lib/?.so;$LIBEXEC/lib/?.dylib;$LIBEXEC/lib/?.dll;${LUA_CPATH:-};;"',
     }
+    for _, name in ipairs(native_owners) do
+      table.insert(launcher_parts, 'export ' .. name .. '="$LIBEXEC/lib/native"')
+    end
     for _, line in ipairs(LUA_PATH_VERSION_PROPAGATION) do table.insert(launcher_parts, line) end
     table.insert(launcher_parts, 'exec "$LUA_BIN" "$LIBEXEC/' .. entry .. '" "$@"')
     local launcher = table.concat(launcher_parts, "\n") .. "\n"
@@ -264,6 +273,7 @@ local function build_libexec_layout(ctx, inputs, opts, method_name, layout_name)
         interpreter = interpreter,
         entry = entry,
       lua_paths = lua_paths,
+        package_roots = native_owners,
       }),
       kind = "generated",
     })
