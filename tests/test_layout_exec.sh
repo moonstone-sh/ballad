@@ -33,6 +33,11 @@ cat > "$WORK_DIR/.moonstone/env/share/lua/5.1/helper/message.lua" <<'LUA'
 return { value = "ok" }
 LUA
 printf 'native-placeholder\n' > "$WORK_DIR/.moonstone/env/lib/lua/5.1/meteorite_native.so"
+# A package's native library (native_lib): the host's ships, the others don't.
+mkdir -p "$WORK_DIR/.moonstone/env/lib/native"
+case "$(uname -s)" in Darwin) HOST_EXT=dylib; OTHER_EXT=so ;; *) HOST_EXT=so; OTHER_EXT=dylib ;; esac
+printf 'host\n' > "$WORK_DIR/.moonstone/env/lib/native/libdemo.$HOST_EXT"
+printf 'other\n' > "$WORK_DIR/.moonstone/env/lib/native/libdemo.$OTHER_EXT"
 cat > "$WORK_DIR/partiture.lua" <<'LUA'
 local ballad = require("ballad")
 
@@ -71,6 +76,8 @@ test -f dist/meteorite/libexec/meteorite/generated/app/main.lua || { echo "FAIL:
 test ! -e dist/meteorite/libexec/meteorite/unused/notes.txt || { echo "FAIL: excluded project file exported"; exit 1; }
 test -f dist/meteorite/libexec/meteorite/lua/helper/message.lua || { echo "FAIL: Lua dependency missing"; exit 1; }
 test -f dist/meteorite/libexec/meteorite/lib/meteorite_native.so || { echo "FAIL: native module missing"; exit 1; }
+test -f "dist/meteorite/libexec/meteorite/lib/native/libdemo.$HOST_EXT" || { echo "FAIL: native library missing"; exit 1; }
+test ! -e "dist/meteorite/libexec/meteorite/lib/native/libdemo.$OTHER_EXT" || { echo "FAIL: another platform's native library shipped"; exit 1; }
 grep -q '"layout":"exec"' dist/meteorite/file-graph.json || { echo "FAIL: file graph layout not exec"; cat dist/meteorite/file-graph.json; exit 1; }
 OUTPUT=$(dist/meteorite/bin/meteorite)
 test "$OUTPUT" = "meteorite:ok" || { echo "FAIL: launcher output wrong: $OUTPUT"; exit 1; }

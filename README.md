@@ -254,6 +254,14 @@ p.sink.directory(app, { out = "dist/meteorite", file_graph = true })
 
 For Lua+Zig projects, run the Zig build as a native task before the sink or registry artifact so compiled Lua C modules exist in `.moonstone/env/lib/lua/<abi>/` and are copied into `libexec/<name>/lib/`.
 
+Native libraries that packages provide (`native_lib`, projected into
+`.moonstone/env/lib/native/`, such as Hydronium Ink's `libyogacore`) are
+copied into `libexec/<name>/lib/native/`: the host's kind only (`.dylib` on
+macOS, `.so` elsewhere, `.dll` on Windows; `native_extensions = { ... }`
+picks others). The launchers (`bin/<name>` and `bin/<name>.cmd`) point each
+owning package's `MOONSTONE_PACKAGE_ROOT_<NAME>` there, the variable
+`moon exec` sets, so the package finds its library the same way in both.
+
 ### Windows exports
 
 Core directory exports retain forward-slash virtual paths and deterministic file
