@@ -26,7 +26,6 @@ with tempfile.TemporaryDirectory(prefix='ballad flavors ') as temporary:
     for project in (root, child):
         run(root, 'init', str(project), '--name', 'flavor-fixture', '--interpreter', 'lua@5.4', '--no-sync', '--no-git')
         run(project, 'add', 'path:'+repo.as_posix(), '--tool', '--no-sync')
-    run(root, 'orbit', 'add', '--name', 'child', '--path', 'child')
     (child/'partiture.lua').write_text('''local ballad = require("ballad")
 local graph = require("ballad.graph")
 return ballad.partiture(function(p)
@@ -46,11 +45,11 @@ end)
 return ballad.partiture(function(p)
   local native_task=p.native_task
   p.native_task=function(self,opts)
-    assert(opts.tool~="sh" and opts.tool~="bash" and not opts.cmd,"orbit export invoked a shell task")
+    assert(opts.tool~="sh" and opts.tool~="bash" and not opts.cmd,"child export invoked a shell task")
     return native_task(self,opts)
   end
   local moonstone=p:use(ballad.plugins.moonstone)
-  local child=moonstone.orbit("child"):partiture("partiture.lua"):run({sync="locked"}):product("release")
+  local child=moonstone.child("child"):partiture("partiture.lua"):run({sync="locked"}):product("release")
   p.sink.directory(child,{out="release"})
 end)
 ''')
@@ -68,4 +67,4 @@ end)
         manifest.write('\n[[dependencies]]\nname = "fixture/unsynchronized"\nconstraint = "^99.0.0"\n')
     run(root, 'exec', '--', 'ballad', 'play', 'parent.lua', target=a, failure=True)
     assert (child/'executions.log').read_text() == before, 'failed sync ran the child export'
-print('PASS: native orbit exports and A/A/B/B/A target cache isolation and reuse')
+print('PASS: native child exports and A/A/B/B/A target cache isolation and reuse')

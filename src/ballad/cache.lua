@@ -141,7 +141,7 @@ function cache.compute_native_key(opts, plugin_name, method_name)
   local function collect_inputs(inp)
     if type(inp) == "string" then
       if inp:find("%*") then
-        -- Orbit inputs are absolute; enumerate their fixed directory prefix
+        -- Child inputs are absolute; enumerate their fixed directory prefix
         -- rather than comparing an absolute glob with relative project paths.
         local prefix = inp:match("^(.-)[*]") or ""
         local base = prefix:match("^(.*)/") or "."

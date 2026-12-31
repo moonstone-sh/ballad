@@ -8,15 +8,15 @@ such as publishing or a running process explicit.
 ## Quick start: export a CLI
 
 Install Ballad as a project tool, create a Lua entrypoint, then let Ballad add a
-conventional partiture and Moonstone package script.
+conventional partiture.
 
 ```sh
 moon add moonstone/ballad --tool
 moon sync
 mkdir -p src
 printf 'print("Hello from Ballad")\n' > src/main.lua
-moon exec ballad -- init --template executable
-moon run package
+moon exec -- ballad init --template executable
+moon exec -- ballad play partiture.lua
 ```
 
 ```sh
@@ -26,9 +26,7 @@ moon run package
 Choose `love2d` for a `.love` application or `registry` for a source package.
 The registry template derives package metadata and deterministic source-tree
 provisions from `moonstone.toml`; edit the generated `partiture.lua` only for
-project-specific layout, native build, or release policy. Run
-`moon exec ballad -- init --template <name> --no-script` if you do not want the
-default `package` script.
+project-specific layout, native build, or release policy. Initialization leaves the manifest untouched.
 
 Partiture arguments remain ordinary Lua values; Ballad does not impose a CLI
 parser. Named `p.control` values can make the choices that affect packaging
@@ -133,10 +131,10 @@ flowchart LR
   class effect effect
 ```
 
-Use Ballad's layout, registry, watcher, native-task, and orbit APIs to compose
+Use Ballad's layout, registry, watcher, native-task, and child APIs to compose
 larger releases deliberately. The repository `README.md` documents the full
 partiture API and development workflow; the Moonstone docs provide guided
-examples for CLI exports, orbit composition, and release closures.
+examples for CLI exports, child composition, and release closures.
 
 ## Preserve unchanged build output
 

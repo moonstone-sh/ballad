@@ -2,7 +2,6 @@ local c = require("clingy")
 local v = require("valua")
 local process = require("ballad.process")
 local partiture = require("ballad.partiture")
-local moonstone_contract = require("ballad.moonstone_contract")
 local fs = require("ballad.fs")
 local path = require("ballad.path")
 local dkjson = require("dkjson")
@@ -98,73 +97,6 @@ local function available_templates()
   return table.concat(TEMPLATE_NAMES, ", ")
 end
 
-local function configured_moonstone_bin()
-  for _, variable in ipairs({ "MOONSTONE_BIN", "MOONSTONE_CLI" }) do
-    local value = os.getenv(variable)
-    if value and value ~= "" then return value end
-  end
-  return "moon"
-end
-
-local function moonstone_project_root(start_path)
-  local current = path.absolute(start_path or ".")
-  while current and current ~= "." do
-    if fs.is_file(path.join(current, "moonstone.toml")) then return current end
-    local parent = path.dirname(current)
-    if parent == current then break end
-    current = parent
-  end
-  return nil
-end
-
-local function prepare_moonstone_script(options)
-  if not options.register_script then return nil end
-  local root = moonstone_project_root(".")
-  if not root then
-    process.fail("cannot register Moonstone script `" .. options.script_name .. "`: moonstone.toml was not found; "
-      .. "run `moon init` first or pass --no-script")
-  end
-  if path.absolute(".") ~= root then
-    process.fail("cannot register Moonstone script `" .. options.script_name .. "` from a subdirectory; "
-      .. "run Ballad from the project root " .. root .. " or pass --no-script")
-  end
-  local moon_bin = configured_moonstone_bin()
-  local ok, document = pcall(moonstone_contract.manifest_export, root, moon_bin)
-  if not ok then
-    process.fail("cannot inspect Moonstone scripts through `moon manifest export`: " .. tostring(document)
-      .. "; verify that Moonstone 0.4.2 or newer is on PATH")
-  end
-  for _, script in ipairs((document.manifest or {}).scripts or {}) do
-    if script.name == options.script_name then
-      if script.command == options.script_command then return { unchanged = true, root = root } end
-      if not options.force_script then
-        process.fail("Moonstone script `" .. options.script_name .. "` already exists with a different command\n"
-          .. "  existing: " .. tostring(script.command) .. "\n"
-          .. "  requested: " .. options.script_command .. "\n"
-          .. "Use --force-script to replace it, --script-name to choose another entrypoint, or --no-script.")
-      end
-    end
-  end
-  return { root = root, moon_bin = moon_bin }
-end
-
-local function register_moonstone_script(options, prepared)
-  if not prepared then return end
-  if prepared.unchanged then
-    print("Moonstone script `" .. options.script_name .. "` already uses the conventional Ballad command.")
-    return
-  end
-  local command = process.quote(prepared.moon_bin) .. " -C " .. process.quote(prepared.root)
-    .. " manifest script set " .. process.quote(options.script_name)
-    .. " --command " .. process.quote(options.script_command)
-  if not process.command_ok(command) then
-    os.remove("partiture.lua")
-    process.fail("Moonstone could not set script `" .. options.script_name .. "`; partiture.lua was rolled back. "
-      .. "Run this command to inspect the failure:\n  " .. command)
-  end
-  print("Added Moonstone script `" .. options.script_name .. "`: " .. options.script_command)
-end
-
 local function apply_lua_paths(lua_paths)
   for index = #lua_paths, 1, -1 do
     local root = lua_paths[index]:gsub("/+$", "")
@@ -190,7 +122,7 @@ local function build_app()
   local app
   app = c.create({
     name = "ballad",
-    version = "0.5.2",
+    version = "0.6.0",
     description = "Deterministic Lua project exporter and bundler for Moonstone",
 
     root = c.node({
@@ -250,11 +182,6 @@ local function build_app()
       init = c.node({
         c.arg({ key = "template_arg", schema = v.string(), occurs = { min = 0, max = 1 } }),
         c.option({ key = "template", aliases = { "--template" }, value = { schema = v.string() } }),
-        c.option({ key = "script_name", aliases = { "--script-name" }, value = { schema = v.string() } }),
-        c.option({ key = "script_command", aliases = { "--script-command" }, value = { schema = v.string() } }),
-        c.flag({ key = "no_script", aliases = { "--no-script" } }),
-        c.flag({ key = "force_script", aliases = { "--force-script" } }),
-        c.flag({ key = "moonstone_entrypoint", aliases = { "--moonstone-entrypoint" } }),
         c.passthrough("extra_args"),
 
         c.run(function(ctx)
@@ -282,21 +209,6 @@ local function build_app()
             process.fail("partiture.lua already exists; move it aside or choose a project without a Ballad definition")
           end
 
-          local options = {
-            template = template,
-            register_script = not ctx.args.no_script,
-            force_script = ctx.args.force_script,
-            script_name = ctx.args.script_name or "package",
-            script_command = ctx.args.script_command or "moon exec ballad -- play partiture.lua",
-          }
-
-          if ctx.args.moonstone_entrypoint then
-            options.register_script = true
-            options.script_name = "build"
-            options.script_command = "ballad play partiture.lua"
-          end
-
-          local prepared_script = prepare_moonstone_script(options)
           local src_path = get_cli_src_path()
           local template_path = src_path .. "/assets/templates/" .. template .. ".lua"
           local fin = io.open(template_path, "r")
@@ -309,12 +221,11 @@ local function build_app()
           end
           fout:write(content)
           fout:close()
-          register_moonstone_script(options, prepared_script)
           print("Successfully initialized partiture.lua from template: " .. template)
           return 0
         end),
       }, {
-        description = "Scaffold a conventional partiture and Moonstone package script",
+        description = "Scaffold a partiture.lua file",
       }),
 
       ["action-run"] = c.node({

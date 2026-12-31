@@ -8,7 +8,7 @@ contract is documented in [`README.md`](README.md); package consumers should use
 
 ```sh
 moon sync
-moon exec ballad -- play partiture.lua
+moon run src/main.lua play partiture.lua
 ```
 
 Keep partitures declarative: sources, transforms, native tasks, and sinks must

@@ -9,35 +9,33 @@ Ballad exports Moonstone-managed Lua projects through a deterministic pipeline. 
 
 ## Usage
 
-Ballad runs partitures. With no command, it defaults to `partiture.lua`:
+Install Ballad with `moon add moonstone/ballad --tool` in a Moonstone project. Ballad runs partitures. With no command, it defaults to `partiture.lua`:
 
 ```sh
 moon sync
-moon exec ballad --
+moon exec -- ballad
 ```
 
 You can also pass a partiture explicitly:
 
 ```sh
-moon exec ballad -- play partiture.lua
-moon exec ballad -- ./release.partiture.lua
+moon exec -- ballad play partiture.lua
+moon exec -- ballad ./release.partiture.lua
 ```
 
 ### Initialize by convention
 
-Generate a partiture and register a `package` script in `moonstone.toml` through
-Moonstone's CLI:
+Generate a partiture in a project that has Ballad installed as a tool.
 
 ```sh
-moon exec ballad -- init --template executable
-moon run package
+moon exec -- ballad init --template executable
+moon exec -- ballad play partiture.lua
 ```
 
-Available templates are `executable`, `love2d`, and `registry`. Use
-`--no-script` when only the file should be generated, `--script-name <name>` to
-choose another entrypoint, and `--force-script` to replace a conflicting script.
-Ballad reports the existing and requested commands when a conflict occurs; it
-does not silently replace project intent.
+Available templates are `executable`, `love2d`, and `registry`. Initialization
+writes only `partiture.lua` and refuses to overwrite an existing recipe.
+From a Ballad source checkout use `moon run src/main.lua play partiture.lua`.
+For the watcher package use `moon run src/main.lua play partiture.ballad-watch.lua`.
 
 The `registry` template uses source-tree conventions instead of enumerating
 every provision:
@@ -312,11 +310,16 @@ Run `moon sync` before evaluating the partiture. Moonstone owns resolution and
 ABI selection; Ballad consumes the resulting private tool scope as sources for
 the exported executable.
 
-## Orbit Exports
+## Child exports
 
-Moonstone orbits stay independent projects. The root partiture explicitly maps
-an orbit to a child partiture; Ballad never infers that every orbit should be
-exported or published.
+Each child is an independent Moonstone project with its own manifest, lock and
+Ballad tool dependency. The parent partiture selects projects by relative path.
+To migrate `moonstone.orbit("api")`, take the path from the former membership
+entry and use `moonstone.child("apps/api")`. Remove the membership declaration.
+For a directory such as `apps/service project`, supply
+`moonstone.child("apps/service project", { name = "api" })` to keep the
+original output name. Otherwise the directory basename becomes the name.
+Use distinct names for exports that share a destination.
 
 ```lua
 local ballad = require("ballad")
@@ -324,7 +327,7 @@ local ballad = require("ballad")
 return ballad.partiture(function(p)
   local moonstone = p:use(ballad.plugins.moonstone)
 
-  local service = moonstone.orbit("basic-service")
+  local service = moonstone.child("examples/basic-service")
     :partiture("partiture.lua")
     :run({
     sync = "locked",
@@ -343,9 +346,9 @@ return ballad.partiture(function(p)
 end)
 ```
 
-`moonstone.orbit("name")` only addresses an immediate child. Its
-`:partiture(path):run(opts)` invocation resolves the member through Moonstone,
-synchronizes it when requested, and executes `ballad play` through `moon --orbit <name> exec`. That preserves
+The directory must resolve inside the parent project. Ballad rejects absolute
+paths, parent traversal, self-reference and symlinks outside the parent.
+The `:partiture(path):run(opts)` invocation synchronizes it when requested, and executes `ballad play` through `moon -C <resolved-child-path> exec --`. That preserves
 the child working directory, interpreter, tool closure, and native-module ABI
 scope. The returned handle is a **product catalog**, not an asset set: select a
 child-declared product before any parent sink, layout, or package can consume it.
@@ -362,11 +365,11 @@ p.sink.directory(release, {
 Then a parent can compose only those products it deliberately ships:
 
 ```lua
-local api = moonstone.orbit("api"):partiture("release.lua"):run({
+local api = moonstone.child("apps/api"):partiture("release.lua"):run({
   sync = "locked",
   args = { "--profile", "production" },
 })
-local worker = moonstone.orbit("worker"):partiture("release.lua"):run({
+local worker = moonstone.child("apps/worker"):partiture("release.lua"):run({
   sync = "locked",
   args = { "--profile", "production" },
 })
@@ -384,10 +387,14 @@ local package = moonstone.registry.package(suite, {
 p.sink.artifact(package, { out = "dist/registry/platform-suite" })
 ```
 
-An unselected orbit handle is rejected. Unnamed child sinks are not export
-products, and nested orbits remain child-owned: the parent receives only the
+An unselected child handle is rejected. Unnamed child sinks are not export
+products, and nested projects remain child-owned: the parent receives only the
 materialized products reported by its immediate child. Ballad never flattens
 locks, runtimes, tools, or native module scopes across those boundaries.
+
+Existing virtual paths under `orbits/<name>/`, report metadata and the
+`BALLAD_ORBIT_NAME` environment variable remain compatible with existing
+consumers. Ballad derives these from the child output name.
 
 Each invocation writes a child-local `.ballad/exports/<fingerprint>.json`
 report. It records the invocation arguments, final graph fingerprint, observed
@@ -412,20 +419,20 @@ a sync failure prevents the export. `sync = "update"` is for intentionally lockl
 development projects; it refreshes the child environment and is non-cacheable
 by default. `sync = "never"` requires a previously synchronized child.
 
-Orbit imports never create a registry package on their own. A child partiture
+Child imports never create a registry package on their own. A child partiture
 may publish an artifact explicitly, or the parent may explicitly package a
 selected composed product. This keeps project closure and release policy
 separate.
 
 ## Native Tasks & Script Execution
 
-Run Moonstone project scripts (`moon run <script>`) or arbitrary commands (`moon exec <cmd>`) with content-addressed input caching and output verification:
+Run project Lua files (`moon run <file.lua>`) or arbitrary commands (`moon exec -- <cmd>`) with content-addressed input caching and output verification:
 
 ```lua
 local project = moonstone.project({ root = "." })
 
--- Run `moon run build` when src/*.moon changes, outputting dist/src/main.lua
-local build = moonstone:run("build", {
+-- Run `moon run scripts/build.lua` when src/*.moon changes, outputting dist/src/main.lua
+local build = moonstone:run("scripts/build.lua", {
   inputs = { "src/*.moon" },
   outputs = { "dist/src/main.lua" },
 })
@@ -473,14 +480,14 @@ local session = watcher.watch({
   initial = {
     label = "bootstrap",
     outputs = { "dist/server" },
-    effect = "scripts/guard.sh handoff && moon run build",
+    effect = "scripts/guard.sh handoff && moon run scripts/build.lua",
   },
   reactions = {
     {
       label = "application",
       watch = { application, assets, build_config },
       outputs = { "dist/server" },
-      effect = "moon run build",
+      effect = "moon run scripts/build.lua",
     },
   },
   options = {
@@ -684,3 +691,10 @@ compiler invocation.
 
 Run `bash tests/test_incremental.sh` for cache invalidation, output integrity,
 stable timestamps and stale-output checks.
+
+## Moonstone CI revision
+
+Set the repository variable `MOONSTONE_REF` to a reviewed Moonstone commit
+with file-based `moon run` support before running CI or release workflows.
+The pinned fallback predates this interface and needs an override until
+the new CLI revision is published and pinned.

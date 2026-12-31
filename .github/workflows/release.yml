@@ -37,7 +37,7 @@ jobs:
           # anything in this repo) -- matches the SHA-pinning hydronium's
           # own CI already uses for the same cross-repo checkout. Bump
           # this whenever moonstone gains a fix this pipeline needs.
-          ref: 6240fc47de7ae5931194e6e60c5903d2e1b40ed5 # Moonstone 0.11.7
+          ref: ${{ vars.MOONSTONE_REF || '48954970a06efa744d43a8526e16a0b44261af10' }}
           path: .ci/moonstone
       - uses: mlugg/setup-zig@v2
         with:
@@ -55,7 +55,7 @@ jobs:
         run: |
           moon sync --target x86_64-linux-gnu
           moon exec -- sh tests/test_incremental.sh
-          moon run play
+          moon run src/main.lua play partiture.lua
       - name: Verify tag version
         env:
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}

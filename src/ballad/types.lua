@@ -293,12 +293,9 @@ if _G.PipelineContext then function PipelineContext:use(plugin_ref) end end
 
 ---@class MoonstonePlugin: PluginProxy
 ---@field project fun(opts: MoonstoneProjectOptions|nil): MoonstoneProject Read `moonstone.toml`, lockfile, and `.moonstone/env` metadata.
----@field orbit fun(name: string): OrbitReference Address an immediate child project without executing it.
----@field orbit fun(opts: MoonstoneOrbitOptions): OrbitExportNode Legacy direct child-partiture invocation; prefer `orbit(name):partiture(path):run(opts)`.
+---@field child fun(directory: string, opts?: { name?: string }): ChildReference Address an independent child project.
 
----@class MoonstoneOrbitOptions
----@field name string Root-declared Moonstone orbit name.
----@field partiture string Child-relative partiture path.
+---@class MoonstoneChildOptions
 ---@field sync 'locked'|'update'|'never'|nil Child synchronization policy; defaults to `'locked'`.
 ---@field inputs string[]|nil Extra child-relative source inputs for cache invalidation. Ballad also reuses the previous observed source closure.
 ---@field args string[]|nil Opaque arguments passed after `ballad play <partiture> --`.
@@ -306,18 +303,19 @@ if _G.PipelineContext then function PipelineContext:use(plugin_ref) end end
 ---@field moon string|nil Moonstone executable; defaults to `moon`.
 ---@field cacheable boolean|nil Defaults to false for `sync = 'update'`.
 
----@class OrbitReference
----@field name string Root-declared Moonstone orbit name.
----@field partiture fun(path: string): OrbitPartitureReference Address a child-relative partiture without executing it.
+---@class ChildReference
+---@field name string Child output name.
+---@field directory string Parent-relative project directory.
+---@field partiture fun(self: ChildReference, path: string): ChildPartitureReference Address a child-relative partiture without executing it.
 
----@class OrbitPartitureReference
+---@class ChildPartitureReference
 ---@field path string Child-relative partiture path.
----@field run fun(opts: MoonstoneOrbitOptions|nil): OrbitExportNode Invoke the child recipe in its isolated Moonstone scope.
+---@field run fun(self: ChildPartitureReference, opts?: MoonstoneChildOptions): ChildExportNode Invoke the child recipe in its isolated Moonstone scope.
 
----@class OrbitExportNode: AssetNode
----@field product fun(name: string): OrbitProductNode Select one materialized, child-declared product. Dot and colon calls are both supported.
+---@class ChildExportNode: AssetNode
+---@field product fun(name: string): ChildProductNode Select one materialized, child-declared product. Dot and colon calls are both supported.
 
----@class OrbitProductNode: AssetNode
+---@class ChildProductNode: AssetNode
 ---@field orbit_product { orbit: string, name: string }
 
 ---@class MoonstoneInputOptions
@@ -364,7 +362,7 @@ if _G.PipelineContext then function PipelineContext:use(plugin_ref) end end
 ---@field exclude string[]|nil Project file glob patterns to omit after inclusion.
 
 ---@class LayoutDirectoryEntry
----@field from OrbitProductNode Explicit child product selected from `moonstone.orbit`.
+---@field from ChildProductNode Explicit child product selected from `moonstone.child`.
 ---@field to string Relative destination directory inside the composed layout.
 
 ---@class LayoutLoveOptions: LoveLayoutOptions

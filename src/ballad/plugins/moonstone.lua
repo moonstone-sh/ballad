@@ -9,7 +9,7 @@
 ---@field name string executable name from the synchronized Moonstone project
 
 ---@class MoonstoneRunOpts
----@field script? string named script from moonstone.toml to run
+---@field script? string project-relative Lua file to run
 ---@field inputs? string[]|AssetSet[] list of input file paths, globs (e.g. "src/*.moon"), or asset sets to track for cache invalidation
 ---@field outputs? string[] list of output file/directory paths expected to be produced
 ---@field cwd? string working directory (defaults to ".")
@@ -28,14 +28,15 @@
 ---@field parallel_safe? boolean whether this task can run concurrently with non-overlapping tasks (default true)
 ---@field cacheable? boolean whether native task caching is enabled (default true)
 
----@class MoonstoneOrbitOpts
----@field name string root-declared Moonstone orbit name
+---@class MoonstoneChildOpts
+---@field name string output name
+---@field directory string parent-relative child project path
 ---@field partiture string child-relative partiture path
 ---@field sync? 'locked'|'update'|'never' child environment policy (default 'locked')
 ---@field inputs? string[]|AssetSet[] additional child-relative cache inputs; Ballad also reuses observed source inputs from the prior matching export report
 ---@field args? string[] arguments forwarded to the child partiture after `--`
 ---@field moon? string path or name of Moonstone binary (default 'moon')
----@field cacheable? boolean whether the parent orbit task is cacheable (defaults false for sync='update')
+---@field cacheable? boolean whether the parent child export task is cacheable (defaults false for sync='update')
 
 local graph = require("ballad.graph")
 local project_mod = require("ballad.project")
@@ -244,29 +245,37 @@ local function tool_scope_assets(ctx, project_asset, opts)
 end
 
 local function canonical_dir(value)
-  if not fs.is_dir(value) then error("moonstone.orbit: directory does not exist: " .. value) end
+  if not fs.is_dir(value) then error("moonstone.child: directory does not exist: " .. value) end
   return require("ballad.realpath").resolve(value)
 end
 
-local function resolve_orbit(root, name, moon_bin)
-  local loaded = project_mod.load_manifest(root, { moon = moon_bin })
-  local current = nil
-  for _, orbit in ipairs(loaded.manifest.orbits or {}) do
-    if orbit.name == name then
-      current = orbit
-      break
-    end
+local function validate_child(opts)
+  local function is_relative(value)
+    return type(value) == "string" and value ~= "" and not value:match("^[/\\]") and
+      not value:match("^%a:") and not ("/" .. value:gsub("\\", "/") .. "/"):find("/%.%./")
   end
-  if not current or not current.path then
-    error("moonstone.orbit: unknown root-declared orbit '" .. name .. "'")
+  if not is_relative(opts.partiture) then
+    error("moonstone.child requires a child-relative partiture path")
   end
+  if not is_relative(opts.directory) then
+    error("moonstone.child requires a relative project directory without '..'")
+  end
+  if type(opts.name) ~= "string" or not opts.name:match("^[%w_%-][%w_.%-]*$") then
+    error("moonstone.child requires a safe output name. Pass { name = \"api\" } for paths containing spaces")
+  end
+  return opts.name
+end
 
-  local child = canonical_dir(path.join(root, current.path))
+local function resolve_child(root, directory)
+  local child = canonical_dir(path.join(root, directory))
   if not path.contains(root, child) then
-    error("moonstone.orbit: orbit path escapes the root project: " .. current.path)
+    error("moonstone.child: path escapes the root project: " .. directory)
+  end
+  if path.relative(child, root) == "." then
+    error("moonstone.child: child cannot be the root project")
   end
   if not fs.read_file(path.join(child, "moonstone.toml")) then
-    error("moonstone.orbit: orbit '" .. name .. "' has no moonstone.toml")
+    error("moonstone.child: directory '" .. directory .. "' has no moonstone.toml")
   end
   return child
 end
@@ -274,7 +283,7 @@ end
 local function child_input_paths(child_root, inputs)
   local result = {}
   for _, value in ipairs(inputs or {}) do
-    if type(value) ~= "string" then error("moonstone.orbit: inputs must be child-relative strings") end
+    if type(value) ~= "string" then error("moonstone.child: inputs must be child-relative strings") end
     result[#result + 1] = path.join(child_root, value)
   end
   return result
@@ -287,8 +296,8 @@ local function child_relative_path(value)
   return value
 end
 
-local function invocation_fingerprint(orbit_name, child_root, partiture_file, args, lua_paths)
-  local parts = { "orbit", orbit_name, child_root, partiture_file }
+local function invocation_fingerprint(child_name, child_root, partiture_file, args, lua_paths)
+  local parts = { "orbit", child_name, child_root, partiture_file }
   for _, value in ipairs(args or {}) do
     parts[#parts + 1] = "arg:" .. #value .. ":" .. value
   end
@@ -310,7 +319,7 @@ local function observed_input_paths(child_root, report_path)
   return result
 end
 
-local function orbit_input_paths(child_root, partiture_file, inputs, report_path)
+local function child_export_inputs(child_root, partiture_file, inputs, report_path)
   local paths = { path.join(child_root, "moonstone.toml"), path.join(child_root, partiture_file) }
   local lockfile = path.join(child_root, "moonstone.lock")
   if fs.read_file(lockfile) then paths[#paths + 1] = lockfile end
@@ -329,25 +338,25 @@ end
 local function child_lua_paths(root, child_root, lua_paths)
   local result = {}
   for _, value in ipairs(lua_paths or {}) do
-    if type(value) ~= "string" or value == "" then error("moonstone.orbit: lua_paths must be child-relative directories") end
+    if type(value) ~= "string" or value == "" then error("moonstone.child: lua_paths must be child-relative directories") end
     local resolved = canonical_dir(path.join(child_root, value))
     if not path.contains(root, resolved) then
-      error("moonstone.orbit: lua_path escapes the parent project: " .. value)
+      error("moonstone.child: lua_path escapes the parent project: " .. value)
     end
     result[#result + 1] = value
   end
   return result
 end
 
-local function import_orbit_report(ctx, orbit_name, child_root, report_path, invocation)
+local function import_child_report(ctx, child_name, child_root, report_path, invocation)
   local content = fs.read_file(report_path)
-  if not content then error("moonstone.orbit: child did not produce report " .. report_path) end
+  if not content then error("moonstone.child: child did not produce report " .. report_path) end
   local report, _, err = dkjson.decode(content)
   if not report or report.version ~= 2 or type(report.sinks) ~= "table" then
-    error("moonstone.orbit: invalid child report: " .. tostring(err or "unsupported schema"))
+    error("moonstone.child: invalid child report: " .. tostring(err or "unsupported schema"))
   end
   if not report.invocation or report.invocation.fingerprint ~= invocation then
-    error("moonstone.orbit: child report does not match the requested partiture invocation")
+    error("moonstone.child: child report does not match the requested partiture invocation")
   end
 
   local assets = graph.AssetSet.new()
@@ -355,35 +364,35 @@ local function import_orbit_report(ctx, orbit_name, child_root, report_path, inv
   for _, sink in ipairs(report.sinks) do
     local product = sink.product
     if product ~= nil and (type(product) ~= "string" or not product:match("^[a-z][a-z0-9_-]*$")) then
-      error("moonstone.orbit: child report has an invalid product name")
+      error("moonstone.child: child report has an invalid product name")
     end
     if product then
       if products[product] then
-        error("moonstone.orbit: child report defines product '" .. product .. "' more than once")
+        error("moonstone.child: child report defines product '" .. product .. "' more than once")
       end
       products[product] = true
     end
     for _, recorded in ipairs(sink.assets or {}) do
       if not product then goto continue end
       if not recorded.path or recorded.path == "" then
-        error("moonstone.orbit: sink '" .. tostring(sink.id) .. "' contains an unsupported non-materialized asset")
+        error("moonstone.child: sink '" .. tostring(sink.id) .. "' contains an unsupported non-materialized asset")
       end
       local source_path = path.absolute(path.join(child_root, recorded.path))
       if source_path ~= child_root and source_path:sub(1, #child_root + 1) ~= child_root .. "/" then
-        error("moonstone.orbit: child report asset escapes orbit root: " .. tostring(recorded.path))
+        error("moonstone.child: child report asset escapes child root: " .. tostring(recorded.path))
       end
       if not fs.read_file(source_path) and not fs.is_dir(source_path) then
-        error("moonstone.orbit: reported sink asset is missing: " .. source_path)
+        error("moonstone.child: reported sink asset is missing: " .. source_path)
       end
       local metadata = {
-        orbit = orbit_name,
+        orbit = child_name,
         orbit_product = product,
         orbit_sink = sink.id,
         orbit_sink_method = sink.method,
         orbit_root = child_root,
         child_metadata = recorded.metadata,
       }
-      local virtual_root = path.join("orbits", orbit_name, recorded.virtual_path or recorded.path)
+      local virtual_root = path.join("orbits", child_name, recorded.virtual_path or recorded.path)
       if fs.is_dir(source_path) then
         for _, child_file in ipairs(fs.list_files(source_path)) do
           assets:add(ctx.graph:add_asset({
@@ -405,7 +414,7 @@ local function import_orbit_report(ctx, orbit_name, child_root, report_path, inv
     end
   end
   if not next(products) then
-    error("moonstone.orbit: child report exposes no named products; declare p.sink.*(..., { product = \"release\" })")
+    error("moonstone.child: child report exposes no named products; declare p.sink.*(..., { product = \"release\" })")
   end
   return assets
 end
@@ -440,7 +449,7 @@ return {
       cacheable = false,
       parallel_safe = true,
     },
-    orbit = {
+    child = {
       inputs = {},
       outputs = { "asset_set" },
       -- Re-evaluate the child inventory before consulting the native task cache.
@@ -637,23 +646,26 @@ return {
     return tool_scope_assets(ctx, project_asset, opts)
   end,
 
-  ---Run a named script from moonstone.toml inside the Moonstone project environment.
+  ---Run a project-relative Lua file inside the Moonstone project environment.
   ---
   ---Example usage in `partiture.lua`:
   ---```lua
-  ---  -- Run `moon run build` when any file in src/*.moon changes, emitting dist/src/main.lua
-  ---  moonstone:run("build", {
+  ---  -- Run `moon run scripts/build.lua` when any file in src/*.moon changes, emitting dist/src/main.lua
+  ---  moonstone:run("scripts/build.lua", {
   ---    inputs = { "src/*.moon" },
   ---    outputs = { "dist/src/main.lua" },
   ---  })
   ---```
   ---@param ctx PluginCtx
   ---@param inputs AssetSet[]
-  ---@param opts MoonstoneRunOpts|string|table script name or options table (with optional inputs, outputs, cwd, env)
+  ---@param opts MoonstoneRunOpts|string|table Lua path or options table (with optional inputs, outputs, cwd, env)
   ---@return AssetSet
   run = function(ctx, inputs, opts)
     opts = opts or {}
-    local script = opts.script or opts[1] or error("moonstone.run: missing script name")
+    local script = opts.script or opts[1] or error("moonstone.run: missing Lua file")
+    if type(script) ~= "string" or not script:match("%.lua$") or script:sub(1, 1) == "-" then
+      error("moonstone.run expects a Lua file such as scripts/build.lua")
+    end
     local moon_bin = find_moon_cli(opts)
     local task_opts = {
       id = opts.id or ("moonstone.run:" .. script),
@@ -701,7 +713,7 @@ return {
     else
       command_str = tostring(cmd_or_args)
     end
-    local cmd = process.quote(moon_bin) .. " exec " .. command_str
+    local cmd = process.quote(moon_bin) .. " exec -- " .. command_str
     local task_opts = {
       id = opts.id or "moonstone.exec",
       cmd = not args and cmd or nil,
@@ -713,53 +725,53 @@ return {
       env = opts.env,
       cacheable = opts.cacheable ~= false,
       parallel_safe = opts.parallel_safe ~= false,
-      description = opts.description or ("moon exec " .. command_str),
+      description = opts.description or ("moon exec -- " .. command_str),
     }
     return ctx:native_task(task_opts)
   end,
 
-  ---Run a child partiture in the selected orbit's isolated Moonstone scope.
-  ---The child owns named products; select one with `orbit.product("name")` before consuming it.
+  ---Run a child partiture in the child's isolated Moonstone scope.
+  ---The child owns named products; select one with `child.product("name")` before consuming it.
   ---@param ctx PluginCtx
   ---@param inputs AssetSet[]
-  ---@param opts MoonstoneOrbitOpts
+  ---@param opts MoonstoneChildOpts
   ---@return AssetSet
-  orbit_prepare = function(opts)
+  child_prepare = function(opts)
     opts = opts or {}
-    local orbit_name = opts.name or error("moonstone.orbit: missing orbit name")
-    return { _orbit_export = { name = orbit_name } }
+    local child_name = validate_child(opts)
+    return { _child_export = { name = child_name } }
   end,
 
-  orbit = function(ctx, inputs, opts)
+  child = function(ctx, inputs, opts)
     opts = opts or {}
-    local orbit_name = opts.name or error("moonstone.orbit: missing orbit name")
-    local partiture_file = opts.partiture or error("moonstone.orbit: missing child partiture")
+    local child_name = validate_child(opts)
+    local partiture_file = opts.partiture or error("moonstone.child: missing child partiture")
     local sync_mode = opts.sync or "locked"
     if sync_mode ~= "locked" and sync_mode ~= "update" and sync_mode ~= "never" then
-      error("moonstone.orbit: sync must be 'locked', 'update', or 'never'")
+      error("moonstone.child: sync must be 'locked', 'update', or 'never'")
     end
     local root = canonical_dir(opts.root or ".")
     local moon_bin = find_moon_cli(opts)
-    local child_root = resolve_orbit(root, orbit_name, moon_bin)
+    local child_root = resolve_child(root, opts.directory)
     local child_partiture = path.join(child_root, partiture_file)
     if not fs.read_file(child_partiture) then
-      error("moonstone.orbit: partiture not found in orbit '" .. orbit_name .. "': " .. partiture_file)
+      error("moonstone.child: partiture not found in child '" .. child_name .. "': " .. partiture_file)
     end
 
     local lua_paths = child_lua_paths(root, child_root, opts.lua_paths)
     local args = opts.args or {}
-    local invocation = invocation_fingerprint(orbit_name, child_root, partiture_file, args, lua_paths)
+    local invocation = invocation_fingerprint(child_name, child_root, partiture_file, args, lua_paths)
     local report_path = path.join(child_root, ".ballad", "exports", invocation .. ".json")
-    local task_id = opts.id or ("moonstone.orbit:" .. orbit_name)
+    local task_id = opts.id or ("moonstone.child:" .. child_name)
     if sync_mode ~= "never" then
       ctx:native_task({
         id = task_id .. ":sync", tool = moon_bin,
-        args = { "--orbit", orbit_name, "sync", "--" .. sync_mode },
+        args = { "-C", child_root, "sync", "--" .. sync_mode },
         cwd = root, cacheable = false, parallel_safe = false,
-        description = "sync orbit " .. orbit_name,
+        description = "sync child " .. child_name,
       })
     end
-    local command_args = { "--orbit", orbit_name, "exec", "--", "ballad", "play", partiture_file }
+    local command_args = { "-C", child_root, "exec", "--", "ballad", "play", partiture_file }
     for _, lua_path in ipairs(lua_paths) do
       command_args[#command_args + 1] = "--lua-path"
       command_args[#command_args + 1] = lua_path
@@ -775,16 +787,16 @@ return {
       id = task_id,
       tool = moon_bin,
       args = command_args,
-      env = { BALLAD_ORBIT_NAME = orbit_name, BALLAD_EXPORT_FINGERPRINT = invocation },
-      inputs = orbit_input_paths(child_root, partiture_file, opts.inputs or {}, report_path),
+      env = { BALLAD_ORBIT_NAME = child_name, BALLAD_EXPORT_FINGERPRINT = invocation },
+      inputs = child_export_inputs(child_root, partiture_file, opts.inputs or {}, report_path),
       outputs = { report_path },
       cwd = root,
       cacheable = opts.cacheable ~= false and sync_mode ~= "update",
       parallel_safe = false,
-      description = opts.description or ("export orbit " .. orbit_name .. " partiture " .. partiture_file),
+      description = opts.description or ("export child " .. child_name .. " partiture " .. partiture_file),
     })
 
-    return import_orbit_report(ctx, orbit_name, child_root, report_path, invocation)
+    return import_child_report(ctx, child_name, child_root, report_path, invocation)
   end,
 
   registry_package = function(ctx, inputs, opts)

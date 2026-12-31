@@ -20,7 +20,7 @@ jobs:
           repository: moonstone-sh/moonstone
           # Pinned to an explicit SHA, not a floating branch -- see
           # release.yml's own comment on this same checkout for why.
-          ref: 6240fc47de7ae5931194e6e60c5903d2e1b40ed5 # Moonstone 0.11.7
+          ref: ${{ vars.MOONSTONE_REF || '48954970a06efa744d43a8526e16a0b44261af10' }}
           path: .ci/moonstone
       - uses: actions/checkout@v4
         with:
@@ -74,4 +74,4 @@ jobs:
              ./tests/test_registry_release.sh
             ./tests/test_runtime_registry.sh
           '
-          moon run play
+          moon run src/main.lua play partiture.lua
