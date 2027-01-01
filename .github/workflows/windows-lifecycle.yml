@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: moonstone-sh/moonstone
-          ref: 6240fc47de7ae5931194e6e60c5903d2e1b40ed5 # Moonstone 0.11.7
+          ref: ${{ vars.MOONSTONE_REF || '951e34b71c83eb3aa993a0e8e0a9dc25a3a8edec' }}
           path: .ci/moonstone
       - uses: mlugg/setup-zig@v2
         with:
@@ -38,10 +38,10 @@ jobs:
         run: |
           moon exec -- lua tests/windows/lifecycle.lua
           if ($LASTEXITCODE -ne 0) { throw 'native task lifecycle failed' }
-      - name: Native orbit exports and flavor cache isolation
+      - name: Native child exports and flavor cache isolation
         run: |
           moon exec -- python tests/test_framework_flavors.py
-          if ($LASTEXITCODE -ne 0) { throw 'native orbit/flavor contract failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'native child/flavor contract failed' }
       - name: Export Ballad and run its relocated launcher
         shell: pwsh
         run: |

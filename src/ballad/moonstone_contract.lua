@@ -41,45 +41,6 @@ end
 
 ---@param root string
 ---@param moon_bin string|nil
----@param operations table[]
----@return boolean
-function contract.apply_manifest(root, moon_bin, operations)
-  if #operations == 0 then return false end
-  local document = contract.manifest_export(root, moon_bin)
-  local request_path = os.tmpname()
-  local request = assert(io.open(request_path, "wb"))
-  request:write(dkjson.encode({
-    contract = "moonstone:manifest-edit:v1",
-    expected_revision = document.storage_revision,
-    operations = operations,
-  }))
-  request:close()
-
-  local command = process.quote(moon_bin or "moon") .. " -C " .. process.quote(root)
-    .. " manifest apply --json --force < " .. process.quote(request_path)
-  local ok = process.command_ok(command)
-  os.remove(request_path)
-  if not ok then error("Moonstone rejected Ballad's manifest adoption transaction") end
-  return true
-end
-
----@param root string
----@param moon_bin string|nil
----@param name string
----@param command string
----@return boolean
-function contract.add_script_if_missing(root, moon_bin, name, command)
-  local document = contract.manifest_export(root, moon_bin)
-  for _, script in ipairs((document.manifest or {}).scripts or {}) do
-    if script.name == name then return false end
-  end
-  return contract.apply_manifest(root, moon_bin, {
-    { kind = "set_script", name = name, command = command },
-  })
-end
-
----@param root string
----@param moon_bin string|nil
 ---@return table|nil
 function contract.lock_export(root, moon_bin)
   local lock_path = path.join(root, "moonstone.lock")
@@ -118,9 +79,7 @@ function contract.project_manifest(document)
     origin = manifest.origin,
     tidy = manifest.tidy or {},
     dependencies = manifest.dependencies or {},
-    scripts = manifest.scripts or {},
     registries = manifest.registries or {},
-    orbits = manifest.orbits or {},
   }
 end
 

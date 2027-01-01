@@ -1,6 +1,6 @@
 # Native Tasks, Inputs, and Outputs in Ballad
 
-Ballad partitures support executing native tools, build commands, and Moonstone project scripts via native tasks (`moonstone:run`, `moonstone:exec`, and `p.task.native`).
+Ballad partitures support executing native tools, build commands, and project Lua files via native tasks (`moonstone:run`, `moonstone:exec`, and `p.task.native`).
 
 This document explains the semantics of **`inputs`**, **`outputs`**, **caching**, **change invalidation**, and **terminal sinks**.
 
@@ -19,7 +19,7 @@ local session = watcher.watch({
     {
       watch = { lua_sources },
       outputs = { "dist/app" },
-      effect = "moon run build",
+      effect = "moon run scripts/build.lua",
     },
   },
 })
@@ -78,8 +78,8 @@ return ballad.partiture(function(p)
 
   local project = moonstone.project({ root = "." })
 
-  -- Run `moon run build` when any src/*.moon file changes
-  local build = moonstone:run("build", {
+  -- Run `moon run scripts/build.lua` when any src/*.moon file changes
+  local build = moonstone:run("scripts/build.lua", {
     inputs = { "src/*.moon" },
     outputs = { "dist/src/main.lua" },
   })
@@ -118,7 +118,7 @@ build-only tools out of the distributable.
 ### C. Side-Effect Only / No Output Assets (`outputs = {}`)
 
 ```lua
-  local test = moonstone:run("test", {
+  local test = moonstone:run("scripts/test.lua", {
     inputs = { "src/*.moon", "spec/*.moon" },
     outputs = {},
   })

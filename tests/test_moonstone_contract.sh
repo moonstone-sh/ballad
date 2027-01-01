@@ -29,7 +29,7 @@ fi
 case "$1:$2:$3" in
   manifest:export:--json)
     cat <<'JSON'
-{"contract":"moonstone:manifest:v1","storage_revision":"b3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","manifest":{"manifest_version":2,"project":{"name":"semantic-service","version":"1.2.3","kind":"bin","description":"from protocol","readme":"REGISTRY_README.md"},"runtime":{"name":"lua","version":"5.4","abi":"5.4"},"origin":{"kind":"git","url":"https://example.test/semantic-service","revision":"main","hash":null},"tidy":{"scripts":"lexicographic","on_script_mutation":true},"dependencies":[{"name":"moonstone/meteorite","constraint":"0.1.41","registry":"moonstone","role":"tool","optional":false}],"scripts":[],"registries":[],"orbits":[{"name":"site","path":"apps/site"}]}}
+{"contract":"moonstone:manifest:v1","storage_revision":"b3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","manifest":{"manifest_version":2,"project":{"name":"semantic-service","version":"1.2.3","kind":"bin","description":"from protocol","readme":"REGISTRY_README.md"},"runtime":{"name":"lua","version":"5.4","abi":"5.4"},"origin":{"kind":"git","url":"https://example.test/semantic-service","revision":"main","hash":null},"tidy":{"scripts":"lexicographic","on_script_mutation":true},"dependencies":[{"name":"moonstone/meteorite","constraint":"0.1.41","registry":"moonstone","role":"tool","optional":false}],"registries":[]}}
 JSON
     ;;
   lock:export:--json)
@@ -54,7 +54,6 @@ assert(loaded.manifest.package.name == "semantic-service")
 assert(loaded.manifest.package.readme == "REGISTRY_README.md")
 assert(loaded.manifest.origin.url == "https://example.test/semantic-service")
 assert(loaded.manifest.dependencies[1].name == "moonstone/meteorite")
-assert(loaded.manifest.orbits[1].path == "apps/site")
 assert(loaded.packages[1].artifact_hash == "b3:artifact")
 print("PASS: Ballad consumes Moonstone semantic manifest and lock contracts")
 LUA

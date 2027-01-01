@@ -79,7 +79,7 @@ to make caching correct. Other environment-dependent inputs still belong in
 explicit options or native-task `env` declarations. An invalid explicit
 `MOONSTONE_TARGET` is an error, rather than an unknown-target cache entry.
 
-Export reports record the same context. Orbit exports use sequential structured
+Export reports record the same context. Child exports use sequential structured
 Moonstone sync and exec tasks on each host; synchronization failures stop the
 export. A shared report is invalidated when its target changes, so returning
 to a previous target cannot reuse the other target's materialized files.

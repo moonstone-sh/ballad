@@ -22,19 +22,19 @@ mkdir -p "$MOONSTONE_HOME" "$MOONSTONE_CONFIG" "$MOONSTONE_DATA" "$MOONSTONE_CAC
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
 
 echo "Testing ballad init love2d..."
-"${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" -- init --template love2d --no-script
+"${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" -- init --template love2d
 test -f partiture.lua
 grep -q "love.layout" partiture.lua
 rm partiture.lua
 
 echo "Testing ballad init executable..."
-"${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" init --template executable --no-script
+"${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" init --template executable
 test -f partiture.lua
 grep -q "layout.exec" partiture.lua
 rm partiture.lua
 
 echo "Testing ballad init registry..."
-"${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" init --template registry --no-script
+"${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" init --template registry
 test -f partiture.lua
 grep -q "registry.source_package" partiture.lua
 grep -q "convention.tree" partiture.lua
@@ -42,39 +42,27 @@ rm partiture.lua
 
 echo "Testing ballad init failure on existing file..."
 touch partiture.lua
-if "${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" init --template love2d --no-script 2>/dev/null; then
+if "${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" init --template love2d 2>/dev/null; then
   echo "FAIL: init should fail if partiture.lua exists"
   exit 1
 fi
 
 echo "Testing ballad init failure on unknown template..."
 rm partiture.lua
-if "${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" init --template nonexistent --no-script 2>unknown-template.log; then
+if "${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" init --template nonexistent 2>unknown-template.log; then
   echo "FAIL: init should fail for nonexistent template"
   exit 1
 fi
 grep -q "available templates: executable, love2d, registry" unknown-template.log
 
-echo "Testing Moonstone script registration..."
+echo "Testing that scaffolding preserves the project manifest..."
 mkdir moonstone-project
 moon init moonstone-project --name init-fixture --kind lib --no-sync --no-git
 cd moonstone-project
+cp moonstone.toml original.toml
 mkdir -p src
 printf '%s\n' 'return {}' > src/init-fixture.lua
 "${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" init --template registry
 test -f partiture.lua
-moon manifest script get package --json > script.json
-grep -q 'moon exec ballad -- play partiture.lua' script.json
-
-echo "Testing contextual script conflict diagnostics..."
-rm partiture.lua
-moon manifest script set package --command 'echo existing'
-if "${LUA_BIN:-lua}" "$BALLAD_ROOT/src/main.lua" init --template registry 2>script-conflict.log; then
-  echo "FAIL: init should fail for a conflicting Moonstone script"
-  exit 1
-fi
-test ! -f partiture.lua
-grep -q 'already exists with a different command' script-conflict.log
-grep -q -- '--force-script' script-conflict.log
-
-echo "PASS: ballad init scaffolding works"
+cmp original.toml moonstone.toml
+echo "PASS: ballad init scaffolds the recipe and leaves project metadata intact"

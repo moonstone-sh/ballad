@@ -14,9 +14,6 @@ manifest_version = 2
 name = "user/meteorite"
 version = "1.2.3"
 kind = "bin"
-
-[scripts]
-build = "true"
 TOML
 cat > "$WORK_DIR/.moonstone/env/env.toml" <<'TOML'
 [runtime]
@@ -38,6 +35,12 @@ mkdir -p "$WORK_DIR/.moonstone/env/lib/native"
 case "$(uname -s)" in Darwin) HOST_EXT=dylib; OTHER_EXT=so ;; *) HOST_EXT=so; OTHER_EXT=dylib ;; esac
 printf 'host\n' > "$WORK_DIR/.moonstone/env/lib/native/libdemo.$HOST_EXT"
 printf 'other\n' > "$WORK_DIR/.moonstone/env/lib/native/libdemo.$OTHER_EXT"
+# The synthetic layout has no runnable interpreter. Check the task boundary here.
+cat > "$WORK_DIR/check-run" <<'SH'
+#!/bin/sh
+test "$#" -eq 2 && test "$1" = run && test "$2" = scripts/build.lua
+SH
+chmod +x "$WORK_DIR/check-run"
 cat > "$WORK_DIR/partiture.lua" <<'LUA'
 local ballad = require("ballad")
 
@@ -45,7 +48,8 @@ return ballad.partiture(function(p)
   local moonstone = p:use(ballad.plugins.moonstone)
   local layout = p:use(ballad.plugins.layout)
   local project = moonstone.project({ root = "." })
-  local build = moonstone:run("build", {
+  local build = moonstone:run("scripts/build.lua", {
+    moon = "./check-run",
     inputs = { "generated/app/main.lua" },
     outputs = { "generated/app/main.lua" },
   })
